@@ -7,8 +7,10 @@ links and reader pages before MDL collects their image URLs.
 
 from __future__ import annotations
 
+import asyncio
 import re
-from urllib.parse import urljoin, urlparse
+from decimal import Decimal
+from urllib.parse import urlencode, urljoin, urlparse, urlunparse
 
 from patchright.async_api import Error as PlaywrightError
 from patchright.async_api import async_playwright
@@ -70,27 +72,36 @@ async def _launch_browser(patchright):
         raise RuntimeError(f"Could not launch Patchright Chromium: {exc}") from exc
 
 
-async def _fetch_chapter_links(page, series_url: str) -> list[tuple[str, str]]:
-    base = series_url.split("?", 1)[0]
-    chapters: list[tuple[str, str]] = []
-    seen: set[str] = set()
+async def _fetch_chapter_links(
+    page, series_url: str, *, max_retries: int = 3
+) -> list[tuple[str, str]]:
+    """Read every rendered pagination page, failing if discovery stalls."""
+    parsed = urlparse(series_url)
+    base = urlunparse(parsed._replace(query="", fragment=""))
+    chapters: dict[str, tuple[str, str]] = {}
     previous_first_href = None
     for page_number in range(1, 501):
-        target = f"{base}?page={page_number}"
-        await page.goto(target, wait_until="domcontentloaded", timeout=45000)
-        try:
-            if previous_first_href is None:
-                await page.locator(".mchap-row__primary").first.wait_for(timeout=15000)
-            else:
+        if stop_signal:
+            return []
+        for attempt in range(max_retries):
+            try:
+                await page.goto(
+                    f"{base}?page={page_number}", wait_until="domcontentloaded", timeout=45000
+                )
+                # Missing anchors are a loading state, never a fresh page.
                 await page.wait_for_function(
                     "previous => { const a = document.querySelector('.mchap-row__primary'); "
-                    "return !a || a.getAttribute('href') !== previous; }",
+                    "return a && a.getAttribute('href') !== previous; }",
                     arg=previous_first_href,
-                    timeout=12000,
+                    timeout=30000,
                 )
-        except PlaywrightError:
-            if page_number > 1:
                 break
+            except PlaywrightError as exc:
+                if attempt + 1 == max_retries:
+                    raise RuntimeError(
+                        f"Comix chapter list stalled at page {page_number}; retry discovery."
+                    ) from exc
+                await asyncio.sleep(attempt + 1)
         rows = await page.locator(".mchap-item").evaluate_all(
             "rows => rows.map(row => { const a = row.querySelector('.mchap-row__primary'); "
             "const title = row.querySelector('.mchap-row__title'); "
@@ -99,29 +110,54 @@ async def _fetch_chapter_links(page, series_url: str) -> list[tuple[str, str]]:
             "|| chapter?.textContent?.trim() || ''}; })"
         )
         if not rows:
-            break
+            raise RuntimeError(f"Comix returned no chapter rows on page {page_number}.")
         previous_first_href = rows[0].get("href")
-        added = 0
         for row in rows:
-            href = row.get("href")
-            if not href:
+            if not row.get("href"):
                 continue
-            chapter_url = urljoin(BASE_URL, href)
-            try:
-                validate_http_url(chapter_url, allowed_hosts=COMIX_DOMAINS)
-            except ValueError:
-                continue
-            if not _is_chapter_url(chapter_url) or chapter_url in seen:
-                continue
-            seen.add(chapter_url)
-            chapters.append((chapter_url, row.get("label") or ""))
-            added += 1
-        if added == 0:
+            chapter_url = urljoin(BASE_URL, row["href"])
+            validate_http_url(chapter_url, allowed_hosts=COMIX_DOMAINS)
+            if _is_chapter_url(chapter_url):
+                chapters.setdefault(chapter_url, (chapter_url, row.get("label") or ""))
+        text = await page.locator("body").inner_text()
+        summary = re.search(
+            r"Showing\s+([\d,]+)\s+to\s+([\d,]+)\s+of\s+([\d,]+)\s+items", text, re.I
+        )
+        if not summary:
+            raise RuntimeError(
+                "Comix pagination summary missing; cannot confirm chapter completeness."
+            )
+        first, last, total = (int(value.replace(",", "")) for value in summary.groups())
+        if first != (page_number - 1) * 20 + 1:
+            raise RuntimeError(f"Comix rendered the wrong chapter list for page {page_number}.")
+        if not CLEAN_OUTPUT:
+            console.print(f"[cyan]Comix: discovered {len(chapters)}/{total} chapter entries.[/]")
+        if last >= total:
+            if len(chapters) != total:
+                raise RuntimeError(
+                    f"Comix discovered {len(chapters)}/{total} chapter entries; retry discovery."
+                )
             break
-        if page_number % 20 == 0 and not CLEAN_OUTPUT:
-            console.print(f"[cyan]Comix: found {len(chapters)} chapters across {page_number} pages.[/]")
-    chapters.reverse()  # Comix lists newest first; downloads are chronological.
-    return chapters
+    else:
+        raise RuntimeError("Comix exceeded 500 chapter list pages; discovery is incomplete.")
+
+    # Multiple scan groups may publish the same number. Keep the site's first
+    # release, matching one numbered folder per chapter instead of mixing pages.
+    selected = {}
+    for chapter_url, label in chapters.values():
+        number = Decimal(_chapter_label(chapter_url, label))
+        selected.setdefault(number, (chapter_url, label))
+    return [selected[number] for number in sorted(selected)]
+
+
+def _page_url(url: str, chapter: str, number: int) -> str:
+    """Carry a stable local name in a fragment (never sent to the CDN)."""
+    parsed = urlparse(url)
+    suffix = parsed.path.rsplit(".", 1)[-1].lower()
+    if suffix not in {"avif", "gif", "jpeg", "jpg", "png", "webp"}:
+        suffix = "webp"
+    filename = f"{chapter}-{number:03d}.{suffix}"
+    return urlunparse(parsed._replace(fragment=urlencode({"mdl_filename": filename})))
 
 
 async def _fetch_chapter_images(page, chapter_url: str) -> list[str]:
@@ -154,9 +190,16 @@ async def _fetch_chapter_images(page, chapter_url: str) -> list[str]:
                 validate_http_url(absolute)
                 if absolute not in urls:
                     urls.append(absolute)
-        except (PlaywrightError, ValueError):
-            continue
-    return urls
+        except (PlaywrightError, ValueError) as exc:
+            raise RuntimeError(
+                f"Comix page {number}/{count} failed to render: {chapter_url}"
+            ) from exc
+    if stop_signal:
+        return []
+    if len(urls) != count:
+        raise RuntimeError(f"Comix captured {len(urls)}/{count} pages: {chapter_url}")
+    chapter = _chapter_label(chapter_url)
+    return [_page_url(image, chapter, index) for index, image in enumerate(urls, 1)]
 
 
 async def fetch_comix_images(
@@ -167,20 +210,20 @@ async def fetch_comix_images(
     max_retries: int = 5,
 ) -> tuple[list[tuple[str, str]], str]:
     """Return (image URL, chapter folder) pairs and the Comix title."""
-    del workers, max_retries  # One browser page is used serially; navigation is not retried.
+    del workers  # One browser page is used serially.
     try:
         validate_http_url(url, allowed_hosts=COMIX_DOMAINS)
     except ValueError as exc:
         raise RuntimeError(f"Unsafe Comix URL: {exc}") from exc
     if not CLEAN_OUTPUT:
-        console.print(Panel.fit(f"[bold magenta]Comix[/]\n[yellow]{url}[/]", border_style="magenta"))
+        console.print(
+            Panel.fit(f"[bold magenta]Comix[/]\n[yellow]{url}[/]", border_style="magenta")
+        )
 
     async with async_playwright() as playwright:
         browser, browser_name = await _launch_browser(playwright)
         try:
-            context = await browser.new_context(
-                extra_http_headers={"Referer": BASE_URL + "/"}
-            )
+            context = await browser.new_context(extra_http_headers={"Referer": BASE_URL + "/"})
             page = await context.new_page()
             # Reader preferences are origin scoped; set eager preload before
             # opening any chapter so the SPA uses it during initial render.
@@ -200,16 +243,27 @@ async def fetch_comix_images(
             except PlaywrightError:
                 title = ""
             if not title:
-                title = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1].split("-", 1)[-1].replace("-", " ").title()
+                title = (
+                    urlparse(url)
+                    .path.rstrip("/")
+                    .rsplit("/", 1)[-1]
+                    .split("-", 1)[-1]
+                    .replace("-", " ")
+                    .title()
+                )
 
             if _is_chapter_url(url):
                 chapters = [(url, title)]
             else:
-                chapters = await _fetch_chapter_links(page, url)
+                chapters = await _fetch_chapter_links(page, url, max_retries=max_retries)
                 if not chapters:
-                    raise RuntimeError("No Comix chapters found. The page may be blocked or its chapter list changed.")
+                    raise RuntimeError(
+                        "No Comix chapters found. The page may be blocked or its chapter list changed."
+                    )
             if not CLEAN_OUTPUT:
-                console.print(f"[green]Comix: found {len(chapters)} chapter(s) using {browser_name}.[/]")
+                console.print(
+                    f"[green]Comix: found {len(chapters)} chapter(s) using {browser_name}.[/]"
+                )
 
             async def read_images(chapter_url: str) -> list[str]:
                 # Share one browser page sequentially; the SPA reader is resource heavy.

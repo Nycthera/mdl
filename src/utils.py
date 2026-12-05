@@ -5,7 +5,7 @@ import pathlib
 import re
 import shutil
 import sys
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import xxhash
 from rich.console import Console
@@ -123,8 +123,14 @@ def safe_delete_folder(folder_path: str) -> None:
 
 
 def image_filename(url: str) -> str:
-    """Use only a URL path component, never a query string, as a filename."""
-    name = urlparse(url).path.rsplit("/", 1)[-1]
+    """Use a safe scraper page name or URL basename, excluding query strings."""
+    parsed = urlparse(url)
+    # Scrapers with opaque CDN paths supply an ordered local page name. The
+    # restricted format cannot introduce directories or arbitrary filenames.
+    hint = parse_qs(parsed.fragment).get("mdl_filename", [""])[0]
+    if re.fullmatch(r"\d+(?:\.\d+)?-\d+\.(?:avif|gif|jpeg|jpg|png|webp)", hint):
+        return hint
+    name = parsed.path.rsplit("/", 1)[-1]
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).rstrip(". ")
     if not name:
         return "image.bin"

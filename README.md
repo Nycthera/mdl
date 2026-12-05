@@ -287,6 +287,22 @@ request or failed chapter discovery is reported as an error; incomplete discover
 does not advance download progress. Use a series URL when you want subsequent
 library updates to discover newly published chapters.
 
+### Comix.to
+
+Pass a series or chapter URL with `-M`. Series discovery reads every pagination
+page and checks the site's total before downloading. A stalled or incomplete list
+raises an error. When several groups publish the same chapter, MDL keeps the first
+listed release instead of mixing their pages in one folder.
+
+Pages use `chapter_87.5/87.5-001.webp` style names, with three digit page numbers
+and an image extension. Successful CBZ creation removes these chapter folders.
+Use `--start-chapter 0` with a series URL to include the earliest available chapters.
+
+Books made by the initial Comix implementation may contain only the newest list
+page, with extensionless CDN tokens as filenames. Move that output folder aside
+before rebuilding from chapter 0, so the old token entries are not merged into the
+new book. Keep the old book until you have checked the replacement.
+
 ### Configuration
 
 Settings are stored in `~/.config/manga_downloader/config.json`
