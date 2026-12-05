@@ -3,6 +3,13 @@
 
 from src.downloads import batch as _batch
 from src.downloads import single as _single
+from src.downloads import support as _support
+from src.database.history import (
+    begin_download_run,
+    finish_download_run,
+    record_page_results,
+)
+from src.database.library import record_download_from_folders
 from src.downloads.batch import (
     AdaptiveHostLimiter,
     DownloadResult,
@@ -62,4 +69,13 @@ async def download_all_pages(*args, **kwargs):
     _batch.CLEAN_OUTPUT = CLEAN_OUTPUT
     _batch.DEV_MODE = DEV_MODE
     _single.stop_signal = stop_signal
+    # Keep legacy monkeypatch points and integrations effective after the
+    # implementation moved into the focused downloads package.
+    _batch.download_image = download_image
+    _batch.begin_download_run = begin_download_run
+    _batch.record_page_results = record_page_results
+    _batch.finish_download_run = finish_download_run
+    _batch.record_download_from_folders = record_download_from_folders
+    _support.record_page_results = record_page_results
+    _support.finish_download_run = finish_download_run
     return await _batch.download_all_pages(*args, **kwargs)

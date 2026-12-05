@@ -1,6 +1,8 @@
 """Compatibility facade for the focused ``src.archives`` package."""
 # ruff: noqa: F401
 
+import os
+
 from src.archives.metadata import _comic_info, update_cbz
 from src.archives.operations import (
     CLEAN_OUTPUT,

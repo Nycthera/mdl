@@ -24,7 +24,8 @@
 
 - **🔗 Multi-Source Support**
   - MangaDex official API (primary, most reliable)
-  - WeebCentral browser automation fallback
+  - WeebCentral browser automation
+  - Comix.to chapter and reader pages
   - Webtoons episode/series URLs
   - MangaPill and Manganato-family chapter/series URLs
   - Direct image hosting support (LaStation, Lowee, Planeptune)
@@ -69,17 +70,17 @@ Clone and synchronize the locked environment:
 git clone https://github.com/Nycthera/mdl.git
 cd mdl
 uv sync --locked
-uv run playwright install chromium
+uv run patchright install chromium
 uv run python main.py --help
 ```
 
 uv creates and manages `.venv` from `pyproject.toml` and `uv.lock`. Chromium is
-only needed for browser-based sources.
+only needed for browser-based sources (WeebCentral, Webtoons, and Comix.to).
 
 To install a standalone `mdl` command on macOS/Linux:
 
 ```bash
-uv run python install_single.py --playwright
+uv run python install_single.py --patchright
 mdl --help
 ```
 
@@ -353,6 +354,7 @@ src/
 | MangaDex API | 1        | Fast  | Very High   | Official, rate-limited |
 | LaStation    | 2        | Fast  | High        | Direct hosting         |
 | WeebCentral  | 3        | Slow  | Medium      | Browser automation     |
+| Comix.to     | 4        | Slow  | Medium      | Browser automation     |
 
 ## 📦 Dependencies
 
@@ -361,7 +363,7 @@ Runtime dependencies are declared in `pyproject.toml` and resolved exactly in
 
 - **aiohttp** (3.8+) - Async HTTP client
 - **rich** (13.5+) - Terminal UI & formatting
-- **playwright** (1.40+) - Browser automation
+- **patchright** - Chromium browser automation for browser-based sources
 - **pytest** - Testing framework (development group)
 
 ## 🧪 Testing
@@ -432,11 +434,11 @@ chmod +x install.sh
 ./install.sh
 ```
 
-### "Playwright failed"
+### "Patchright failed"
 
 ```bash
-# Reinstall Playwright
-uv run playwright install chromium
+# Reinstall Patchright Chromium
+uv run patchright install chromium
 ```
 
 ### "Rate limited by MangaDex"
@@ -526,7 +528,8 @@ See [LICENSE](LICENSE) for full text.
 ## 🔗 Resources
 
 - **MangaDex API**: [https://api.mangadex.org/docs](https://api.mangadex.org/docs)
-- **Playwright Docs**: [https://playwright.dev](https://playwright.dev)
+- **Patchright**: [https://pypi.org/project/patchright/](https://pypi.org/project/patchright/)
+- **Playwright API reference**: [https://playwright.dev/python/](https://playwright.dev/python/)
 - **aiohttp Guide**: [https://docs.aiohttp.org](https://docs.aiohttp.org)
 - **Rich Docs**: [https://rich.readthedocs.io](https://rich.readthedocs.io)
 

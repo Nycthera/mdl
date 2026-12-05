@@ -41,5 +41,5 @@ MDL implements a dual-architecture approach combining a Python CLI application w
 
 - **Unit Testing**: Comprehensive pytest suite with pytest-asyncio for async test support
 - **Integration Testing**: Async API endpoint validation with aiohttp test clients
-- **CI/CD Pipeline**: Automated testing on push/PR with Playwright browser automation
+- **CI/CD Pipeline**: Automated testing on push/PR with Patchright Chromium browser automation
 - **Error Simulation**: Async connection failure and timeout testing with proper async/await patterns

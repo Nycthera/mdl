@@ -1,6 +1,8 @@
 """Compatibility facade for the focused HTTP implementation in ``src.network``."""
 # ruff: noqa: F401
 
+import aiohttp
+
 from src.network.client import (
     DEFAULT_CONNECTOR_KWARGS,
     DEFAULT_TIMEOUT,

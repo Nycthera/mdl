@@ -4,7 +4,7 @@ Covers the long-running Manganato/Mangakakalot/Manganelo aggregator family,
 which has rotated through many domains over the years while keeping the same
 underlying site template. Plain server-rendered HTML — no JS needed to read
 chapter images, so this is a pure aiohttp + BeautifulSoup scraper (no browser
-launch), unlike weebcentral.py's Playwright fallback or webtoons.py.
+launch), unlike the browser-based WeebCentral and Webtoons scrapers.
 
 Supports two URL shapes:
   1. Single chapter URL (e.g. ".../manga-xx/chapter-12")

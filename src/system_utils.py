@@ -47,9 +47,9 @@ def credits(show: bool = False) -> list[dict[str, str]]:
             "category": "API",
         },
         {
-            "name": "Playwright",
-            "url": "https://playwright.dev/",
-            "description": "Browser automation used to capture dynamic image URLs.",
+            "name": "Patchright",
+            "url": "https://pypi.org/project/patchright/",
+            "description": "Chromium browser automation used by browser-based sources.",
             "category": "Library",
         },
         {

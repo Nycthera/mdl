@@ -116,6 +116,14 @@ from src.scrapers.mangapill import (
     fetch_mangapill_images,
     is_mangapill_url,
 )
+from src.scrapers.comix import (
+    fetch_comix_images,
+    is_comix_url,
+)
+from src.scrapers.comix import (
+    set_clean_output as set_comix_clean_output,
+    set_stop_signal as set_comix_stop_signal,
+)
 from src.scrapers.mangapill import (
     set_clean_output as set_mangapill_clean_output,
 )
@@ -134,6 +142,7 @@ from src.scrapers.webtoons import (
 )
 from src.scrapers.weebcentral import (
     fetch_weebcentral_images,
+    fetch_weebcentral_manga_slug,
 )
 from src.scrapers.weebcentral import (
     set_clean_output as set_weeb_clean_output,
@@ -145,7 +154,9 @@ from src.verification import repair_library, verify_library
 console = Console()
 
 
-def _create_selected_output(folder_path: str, output_format: str, **options) -> str | None:
+def _create_selected_output(
+    folder_path: str, output_format: str, **options
+) -> str | None:
     """Create an output file while preserving the CBZ test and extension hook."""
     if output_format == "cbz" and options.get("cbz_layout", "series") == "series":
         return create_cbz_for_all(
@@ -173,6 +184,7 @@ def set_global_clean_output(value: bool) -> None:
     set_webtoons_clean_output(value)
     set_mangapill_clean_output(value)
     set_manganato_clean_output(value)
+    set_comix_clean_output(value)
     set_db_clean_output(value)
 
 
@@ -186,6 +198,7 @@ def set_global_stop_signal(value: bool) -> None:
     set_webtoons_stop_signal(value)
     set_mangapill_stop_signal(value)
     set_manganato_stop_signal(value)
+    set_comix_stop_signal(value)
 
 
 def set_global_dev_mode(value: bool) -> None:
@@ -196,7 +209,9 @@ def set_global_dev_mode(value: bool) -> None:
     set_db_dev_mode(value)
 
 
-def print_clean_summary(title: str, chapters: int, pages: int, cbz_path: str | None = None) -> None:
+def print_clean_summary(
+    title: str, chapters: int, pages: int, cbz_path: str | None = None
+) -> None:
     """Print a single boxed summary for clean-output mode."""
     table = Table(show_header=True, header_style="bold cyan")
     table.add_column("Field", style="cyan", no_wrap=True)
@@ -220,7 +235,9 @@ def print_clean_summary(title: str, chapters: int, pages: int, cbz_path: str | N
 def _print_verification(report) -> bool:
     """Print an integrity report."""
     if report.valid:
-        console.print(f"[green]Verified {report.checked} files under '{report.root}'.[/]")
+        console.print(
+            f"[green]Verified {report.checked} files under '{report.root}'.[/]"
+        )
         return True
     console.print(
         f"[yellow]Checked {report.checked} files; found {len(report.issues)} issue(s).[/]"
@@ -290,6 +307,8 @@ def _detect_source_from_input(manga_input: str) -> str | None:
     if host == "webtoons.com" or host.endswith(".webtoons.com"):
         return "webtoons"
     normalized = "https://" + text if text.lower().startswith("www.") else text
+    if is_comix_url(normalized):
+        return "comix"
     if is_mangapill_url(normalized):
         return "mangapill"
     if is_manganato_url(normalized):
@@ -317,6 +336,8 @@ async def _download_url_source(
     workers,
     max_retries,
     start_chapter=0,
+    start_page=1,
+    max_pages=50,
     output_format=None,
     cbz_layout="series",
     reading_direction="auto",
@@ -328,35 +349,68 @@ async def _download_url_source(
 ):
     """Download a routed HTML/browser source using the same path for library updates."""
     language = metadata_language
+    weebcentral_slug = None
     if source == "weebcentral":
-        images, title = await fetch_weebcentral_images(url)
-        chapter_id = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
-        pages = [(image, sanitize_folder_name(chapter_id)) for image in dict.fromkeys(images)]
-        source_id = source_id or chapter_id
+        if "/chapters/" in urlparse(url).path.lower():
+            images, title = await fetch_weebcentral_images(url)
+            chapter_id = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
+            pages = [
+                (image, sanitize_folder_name(chapter_id))
+                for image in dict.fromkeys(images)
+            ]
+            source_id = source_id or chapter_id
+        else:
+            # Keep the exact CDN slug, including case and punctuation. Library
+            # updates reuse it without opening the manga or chapter page again.
+            weebcentral_slug = source_id or await fetch_weebcentral_manga_slug(url)
+            source_id = weebcentral_slug
+            title = weebcentral_slug
+            pages = []
         _, title = get_slug_and_pretty(title)
         referer = url
     elif source == "webtoons":
         pages, title = await fetch_webtoons_images(url)
-        source_id = source_id or parse_qs(urlparse(url).query).get("title_no", [None])[0]
+        source_id = (
+            source_id or parse_qs(urlparse(url).query).get("title_no", [None])[0]
+        )
         referer = WEBTOONS_REFERER
         if not language:
             language = urlparse(url).path.strip("/").split("/")[0] or None
+    elif source == "comix":
+        pages, title = await fetch_comix_images(
+            url, workers=workers, start_chapter=start_chapter, max_retries=max_retries
+        )
+        source_id = source_id or urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
+        referer = "https://comix.to/"
     else:
-        fetcher = fetch_mangapill_images if source == "mangapill" else fetch_manganato_images
+        fetcher = (
+            fetch_mangapill_images if source == "mangapill" else fetch_manganato_images
+        )
         pages, title = await fetcher(
             url, workers=workers, start_chapter=start_chapter, max_retries=max_retries
         )
         referer = url
     title = manga_name or title
     destination = output_path or sanitize_folder_name(title)
-    if not pages:
+    if weebcentral_slug:
+        urls = await gather_all_urls(
+            weebcentral_slug,
+            start_chapter=start_chapter,
+            start_page=start_page,
+            max_pages=max_pages,
+            max_decimals=10,
+            workers=workers,
+            folder_base=destination,
+        )
+    else:
+        urls = [(image, os.path.join(destination, folder)) for image, folder in pages]
+    if not urls:
         if stop_signal:
             return DownloadResult(0, 0, [])
-        if source in ("webtoons", "weebcentral"):
+        if source in ("webtoons", "weebcentral") and not weebcentral_slug:
             raise RuntimeError(f"No images found at {url}")
         console.print(f"No chapters at or after {start_chapter} for {title}.")
         return DownloadResult(0, 0, [])
-    urls = [(image, os.path.join(destination, folder)) for image, folder in pages]
     result = await download_all_pages(
         urls,
         max_workers=workers,
@@ -380,7 +434,9 @@ async def _download_url_source(
             **_cbz_options(source, title, url, language, cbz_layout, reading_direction),
         )
     if CLEAN_OUTPUT:
-        print_clean_summary(title, len(result.completed_folders), result.successful_pages, output)
+        print_clean_summary(
+            title, len(result.completed_folders), result.successful_pages, output
+        )
     return result
 
 
@@ -402,7 +458,7 @@ async def _update_tracked_title(
     source_url = item.get("source_url")
     destination = item.get("output_path")
     start_chapter = _calculate_resume_chapter(float(item["latest_chapter_local"]))
-    if source != "generic":
+    if source not in ("generic", "weebcentral"):
         start_chapter = max(0, int(float(item["latest_chapter_local"])))
     if not CLEAN_OUTPUT:
         console.print(f"Checking '{title}' via {source} from chapter {start_chapter}")
@@ -422,13 +478,15 @@ async def _update_tracked_title(
         if output_format is not None:
             options["output_format"] = output_format
         return await download_md_chapters(str(source_url), **options)
-    if source in ("weebcentral", "webtoons", "mangapill", "manganato") and source_url:
+    if source in ("weebcentral", "webtoons", "mangapill", "manganato", "comix") and source_url:
         return await _download_url_source(
             source,
             str(source_url),
             workers=workers,
             max_retries=max_retries,
             start_chapter=start_chapter,
+            start_page=start_page,
+            max_pages=max_pages,
             output_format=output_format,
             cbz_layout=cbz_layout,
             reading_direction=reading_direction,
@@ -439,7 +497,9 @@ async def _update_tracked_title(
             source_id=item.get("source_id"),
         )
     if source != "generic":
-        raise ValueError(f"Cannot update {title!r}: missing URL or unsupported source {source!r}.")
+        raise ValueError(
+            f"Cannot update {title!r}: missing URL or unsupported source {source!r}."
+        )
     slug, inferred_name = get_slug_and_pretty(title)
     destination = str(destination or inferred_name)
     urls = await gather_all_urls(
@@ -559,20 +619,28 @@ async def main():
 
     manga_name = args.manga or config.get("manga_name")
     start_chapter = (
-        args.start_chapter if args.start_chapter is not None else config.get("start_chapter", 1)
+        args.start_chapter
+        if args.start_chapter is not None
+        else config.get("start_chapter", 1)
     )
     start_page = args.start_page or config.get("start_page", 1)
     max_pages = args.max_pages or config.get("max_pages", 50)
     workers = args.workers or config.get("workers", 10)
     cbz_flag = args.cbz if args.cbz is not None else config.get("cbz", True)
-    output_format = args.output_format or (config.get("output_format", "cbz") if cbz_flag else None)
+    output_format = args.output_format or (
+        config.get("output_format", "cbz") if cbz_flag else None
+    )
     if args.output_format is None and args.cbz is not None:
         output_format = "cbz" if args.cbz else None
     cbz_layout = args.cbz_layout or config.get("cbz_layout", "series")
-    reading_direction = args.reading_direction or config.get("reading_direction", "auto")
+    reading_direction = args.reading_direction or config.get(
+        "reading_direction", "auto"
+    )
     metadata_language = args.metadata_language or config.get("metadata_language")
     md_lang = args.md_lang or config.get("md_language", "en")
-    update_flag = args.update or (config.get("update", False) if args.command is None else False)
+    update_flag = args.update or (
+        config.get("update", False) if args.command is None else False
+    )
     auto_update_db_flag = args.auto_update_db
     dev_flag = args.dev
     clean_flag = args.clean_output or config.get("clean_output", False)
@@ -628,7 +696,9 @@ async def main():
         return
 
     if args.verify:
-        if not _print_verification(await asyncio.to_thread(verify_library, args.verify)):
+        if not _print_verification(
+            await asyncio.to_thread(verify_library, args.verify)
+        ):
             raise SystemExit(1)
         return
 
@@ -677,14 +747,20 @@ async def main():
         )
         return
 
-    if source in ("weebcentral", "webtoons", "mangapill", "manganato"):
+    if source in ("weebcentral", "webtoons", "mangapill", "manganato", "comix"):
         try:
             await _download_url_source(
                 source,
                 str(manga_name),
                 workers=workers,
                 max_retries=max_retries,
-                start_chapter=(args.start_chapter if args.start_chapter is not None else 0),
+                start_chapter=(
+                    start_chapter
+                    if source == "weebcentral"
+                    else args.start_chapter if args.start_chapter is not None else 0
+                ),
+                start_page=start_page,
+                max_pages=max_pages,
                 output_format=output_format,
                 cbz_layout=cbz_layout,
                 reading_direction=reading_direction,
@@ -710,7 +786,9 @@ async def main():
 
     if not urls_to_download:
         if not CLEAN_OUTPUT:
-            console.print(f"[yellow]No pages found for '{manga_name}' (slug: {slug}).[/]")
+            console.print(
+                f"[yellow]No pages found for '{manga_name}' (slug: {slug}).[/]"
+            )
         return
 
     download_result = await download_all_pages(
@@ -767,15 +845,12 @@ if __name__ == "__main__":
     if "--clean-output" not in sys.argv:
         print("""
 \033[96m
- _ __ ___   __ _ _ __   __ _  __ _
-| '_ ` _ \\ / _` | '_ \\ / _` |/ _` |
-| | | | | | (_| | | | | (_| | (_| |
-|_| |_| |_|\\__,_|_| |_|\\__, |\\__,_|
-     _                 |___/                 _
-  __| | _____      ___ __ | | ___   __ _  __| |
- / _` |/ _ \\ \\ /\\ / / '_ \\| |/ _ \\ / _` |/ _` |
-| (_| |  __/\\ V  V /| | | | | (_) | (_| | (_| |
- \\__,_|\\___| \\_/\\_/ |_| |_|_|\\___/ \\__,_|\\__,_|
+┌┬─┬─┐ ┌┬──┐ ┌┬─┐ ┐ ┌┬──  ┌┬──┐
+├┤ │ │ ├┼──┤ ├┤ │ │ ├┤ ┬┐ ├┼──┤
+└┘ ┘ ┘ └┘  ┘ └┘ └─┘ └┴─┴┘ └┘  ┘
+┬┬──┐ ┌┬──┐ ┌┐ ┐ ┐ ┌┬─┐ ┐ ┌┐    ┌┬──┐ ┌┬──┐ ┬┬──┐ ┌┬──┐ ┌┬──┐
+├┤  │ ├┤  │ ├┤ │ │ ├┤ │ │ ├┤    ├┤  │ ├┼──┤ ├┤  │ ├┼─   ├┼─┬┘
+┴┴──┘ └┴──┘ └┴─┴─┘ └┘ └─┘ └┴──┘ └┴──┘ └┘  ┘ ┴┴──┘ └┴──┘ └┘ └
 \033[0m
 """)
     asyncio.run(main())

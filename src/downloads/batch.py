@@ -121,6 +121,7 @@ async def download_all_pages(
         session = aiohttp.ClientSession(connector=connector)
 
     page_results: dict[tuple[str, str], str] = {}
+    optimization_tasks: list[asyncio.Task] = []
     try:
         sem = asyncio.Semaphore(max(1, max_workers))
         optimize_sem = asyncio.Semaphore(max(1, min(4, os.cpu_count() or 1)))
@@ -144,12 +145,15 @@ async def download_all_pages(
             # Network slots are released before encoding; the next pages can
             # download while a bounded number of completed pages are optimized.
             if optimize_page is not None and "saved as" in result.lower():
-                async with optimize_sem:
-                    await asyncio.to_thread(
-                        optimize_page,
-                        os.path.join(folder, image_filename(url)),
-                        optimize_mode,
+                async def optimize_saved_page(path: str) -> None:
+                    async with optimize_sem:
+                        await asyncio.to_thread(optimize_page, path, optimize_mode)
+
+                optimization_tasks.append(
+                    asyncio.create_task(
+                        optimize_saved_page(os.path.join(folder, image_filename(url)))
                     )
+                )
             return args, result
 
         tasks = [asyncio.create_task(download_worker(item)) for item in urls_to_download]
@@ -194,7 +198,10 @@ async def download_all_pages(
 
         finally:
             await _cancel_pending_tasks(tasks)
+        if optimization_tasks:
+            await asyncio.gather(*optimization_tasks)
     except asyncio.CancelledError:
+        await _cancel_pending_tasks(optimization_tasks)
         if run_id is not None:
             try:
                 await asyncio.shield(

@@ -105,7 +105,7 @@ def build_assets(output: Path, version: str) -> None:
         "  uv sync --locked --no-dev\n"
         "  uv run --no-dev python mdl.py --help\n"
         "For browser-based sources, also run:\n"
-        "  uv run --no-dev playwright install chromium\n\n"
+        "  uv run --no-dev patchright install chromium\n\n"
         "The .py file contains all application source; dependencies and browsers\n"
         "are installed separately. On macOS/Linux, activate the environment and\n"
         "use: install -m 755 mdl.py ~/.local/bin/mdl (create the directory first).\n"

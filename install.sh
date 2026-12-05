@@ -11,11 +11,11 @@ fi
 echo "Synchronizing the locked MDL environment..."
 uv sync --locked --project "$project_dir"
 
-printf "Install the Playwright Chromium browser? [Y/n]: "
+printf "Install the Patchright Chromium browser? [Y/n]: "
 read -r answer
 case "$answer" in
     n|N|no|NO) ;;
-    *) uv run --project "$project_dir" playwright install chromium ;;
+    *) uv run --project "$project_dir" patchright install chromium ;;
 esac
 
 echo "MDL is ready. Run: uv run --project \"$project_dir\" python main.py --help"

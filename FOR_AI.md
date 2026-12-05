@@ -8,10 +8,10 @@ and browser-based sources. The application version is **3.6.0**, defined in both
 `src/__init__.py` and `pyproject.toml`. It requires Python 3.13+ and uses GPL-3.0-only
 licensing. There is no application dashboard or Node.js API server in this checkout.
 
-Runtime dependencies are aiohttp, BeautifulSoup, Pillow, Rich, Playwright, and playwright-stealth.
+Runtime dependencies are aiohttp, BeautifulSoup, Pillow, Rich, and Patchright.
 Development dependencies are pytest, pytest-asyncio, and Ruff. Exact versions are
 resolved in `uv.lock`; use `uv sync --locked` to create the environment. Chromium is
-needed for browser sources and can be installed with `uv run playwright install chromium`.
+needed for browser sources and can be installed with `uv run patchright install chromium`.
 
 | File                          | Responsibility                                                                               |
 | ----------------------------- | -------------------------------------------------------------------------------------------- |
@@ -30,6 +30,7 @@ needed for browser sources and can be installed with `uv run playwright install 
 | `src/scrapers/generic.py`     | Integer/decimal chapter discovery on direct image hosts                                      |
 | `src/scrapers/mangadex.py`    | MangaDex metadata, chapter list, image URLs, downloads                                       |
 | `src/scrapers/weebcentral.py` | Browser extraction of image URLs and title                                                   |
+| `src/scrapers/comix.py`       | Patchright Chromium extraction of Comix.to chapters and reader images                       |
 | `src/scrapers/webtoons.py`    | Browser extraction of episode links/images and episode folder names                          |
 | `src/scrapers/mangapill.py`   | HTML chapter/series extraction for MangaPill                                                 |
 | `src/scrapers/manganato.py`   | HTML chapter/series extraction for Manganato-family hosts                                    |
@@ -41,9 +42,14 @@ needed for browser sources and can be installed with `uv run playwright install 
 | `test/`                       | Core, regression, standalone installation, and release tests                                 |
 
 Source routing matches parsed hostnames against known domains and their subdomains.
-MangaDex title URLs use the API. WeebCentral URLs download the images extracted from
-the requested page into a folder based on its chapter ID. Webtoons places episode
+MangaDex title URLs use the API. WeebCentral chapter URLs download the images extracted
+from that page into a folder based on its chapter ID. WeebCentral series URLs discover
+one chapter, extract the exact CDN slug from an image URL, then use `gather_all_urls()`
+with the existing direct-image hosts and chapter/page numbering. Series library entries
+save the CDN slug in `source_id` so updates can skip browser discovery. Webtoons places episode
 folders under the sanitized series title and supplies the required Referer header.
+Comix.to series and chapter URLs use Patchright Chromium to render the SPA's
+paginated chapter list and lazy reader images; chapters are downloaded in order.
 Other manga inputs use the generic direct-image hosts. Discovery starts with the first
 mirror that confirms a chapter, falls back to the other mirrors at page gaps, and keeps
 one URL per page filename.

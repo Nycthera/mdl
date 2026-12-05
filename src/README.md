@@ -18,7 +18,8 @@ src/
     ├── __init__.py          # Scraper utilities and base functions
     ├── generic.py           # Generic direct image source scraper
     ├── mangadex.py          # MangaDex API scraper
-    └── weebcentral.py       # WeebCentral browser automation scraper
+    ├── weebcentral.py       # WeebCentral Patchright scraper
+    └── comix.py             # Comix.to Patchright scraper
 ```
 
 ## Module Descriptions
@@ -43,7 +44,8 @@ The `scrapers/` package contains different data sources:
 - **scrapers/**init**.py**: Common scraper utilities (URL building, URL validation).
 - **scrapers/generic.py**: Generic scraper for direct image hosting sites (LaStation, etc.).
 - **scrapers/mangadex.py**: Official MangaDex API scraper for reliable manga downloads.
-- **scrapers/weebcentral.py**: Playwright-based browser automation scraper for WeebCentral.
+- **scrapers/weebcentral.py**: Patchright Chromium scraper for WeebCentral.
+- **scrapers/comix.py**: Patchright Chromium scraper for Comix.to series and chapter URLs.
 
 ## Key Features
 
@@ -67,14 +69,16 @@ Each module handles its own errors appropriately:
 
 - Network errors are retried with exponential backoff
 - Invalid input is validated early
-- Playwright failures gracefully fall back to alternative browsers
+- Browser automation uses Patchright's Chromium engine, installed with
+  `uv run patchright install chromium`.
 
 ## Usage Flow
 
 1. `main.py` loads configuration and parses CLI arguments
 2. Based on the manga source, it routes to the appropriate scraper:
    - MangaDex URL → `scrapers.mangadex.download_md_chapters()`
-   - WeebCentral URL → `scrapers.weebcentral.fetch_weebcentral_images()`
+   - WeebCentral chapter URL → `scrapers.weebcentral.fetch_weebcentral_images()`
+   - WeebCentral series URL → `fetch_weebcentral_manga_slug()` (chapter links → one chapter's images) → `scrapers.generic.gather_all_urls()` using the exact CDN slug. Library updates reuse the saved slug.
    - Manga name → `scrapers.generic.gather_all_urls()`
 3. Once URLs are collected, `downloader.download_all_pages()` downloads all images
 4. If CBZ creation is enabled, `cbz.create_cbz_for_all()` creates the archive

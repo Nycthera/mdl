@@ -154,7 +154,11 @@ def main() -> None:
         help="Use this Python interpreter and its existing dependencies",
     )
     parser.add_argument(
-        "--playwright", action="store_true", help="Also install Playwright Chromium"
+        "--patchright",
+        "--playwright",
+        dest="install_browser",
+        action="store_true",
+        help="Also install the Patchright Chromium browser",
     )
     args = parser.parse_args()
     if sys.version_info < (3, 13):  # noqa: UP036 - installer may run before env setup
@@ -180,8 +184,8 @@ def main() -> None:
             env=environment,
         )
         python = str(venv / "bin" / "python")
-    if args.playwright:
-        subprocess.run([python, "-m", "playwright", "install", "chromium"], check=True)
+    if args.install_browser:
+        subprocess.run([python, "-m", "patchright", "install", "chromium"], check=True)
     # Smoke-test away from the checkout before replacing the installed command.
     with tempfile.TemporaryDirectory(prefix="mdl-install-") as directory:
         staging = Path(directory)
