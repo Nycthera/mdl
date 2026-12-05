@@ -83,6 +83,7 @@ from src.downloader import (
 )
 from src.http import set_default_timeout
 from src.library import print_library, print_library_status
+from src.network.image_cache import clear_cached_images
 from src.output_formats import create_output_for_all
 from src.scrapers.generic import (
     gather_all_urls,
@@ -377,9 +378,13 @@ async def _download_url_source(
         if not language:
             language = urlparse(url).path.strip("/").split("/")[0] or None
     elif source == "comix":
-        pages, title = await fetch_comix_images(
-            url, workers=workers, start_chapter=start_chapter, max_retries=max_retries
-        )
+        try:
+            pages, title = await fetch_comix_images(
+                url, workers=workers, start_chapter=start_chapter, max_retries=max_retries
+            )
+        except BaseException:
+            clear_cached_images()
+            raise
         source_id = source_id or urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
         referer = "https://comix.to/"
     else:
@@ -411,20 +416,24 @@ async def _download_url_source(
             raise RuntimeError(f"No images found at {url}")
         console.print(f"No chapters at or after {start_chapter} for {title}.")
         return DownloadResult(0, 0, [])
-    result = await download_all_pages(
-        urls,
-        max_workers=workers,
-        manga_name=title,
-        max_retries=max_retries,
-        referer=referer,
-        source_type=source,
-        source_url=url,
-        source_id=source_id,
-        language=language,
-        output_path=destination,
-        optimize_mode=optimize_mode,
-        skip_archived=output_format == "cbz",
-    )
+    try:
+        result = await download_all_pages(
+            urls,
+            max_workers=workers,
+            manga_name=title,
+            max_retries=max_retries,
+            referer=referer,
+            source_type=source,
+            source_url=url,
+            source_id=source_id,
+            language=language,
+            output_path=destination,
+            optimize_mode=optimize_mode,
+            skip_archived=output_format == "cbz",
+        )
+    finally:
+        if source == "comix":
+            clear_cached_images()
     output = None
     if output_format and result.complete and not stop_signal:
         output = await asyncio.to_thread(

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 from decimal import Decimal
+from pathlib import Path
 from urllib.parse import urlencode, urljoin, urlparse, urlunparse
 
 from patchright.async_api import Error as PlaywrightError
@@ -19,6 +20,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from src.config import get_config_path
+from src.network.image_cache import cache_image, clear_cached_images
 from src.network.urls import validate_http_url
 from src.scrapers.html_common import collect_chapters
 
@@ -65,11 +68,68 @@ def _chapter_folder(label: str, url: str, index: int) -> str:
         return f"chapter_{index:04d}"
 
 
-async def _launch_browser(patchright):
+class _ComixChallenge(RuntimeError):
+    """The chapter API requires the site's human verification check."""
+
+
+async def _navigate(page, url: str, predicate: str, *, arg=None, timeout=30000):
+    """Wait for reader content or an explicit API challenge, whichever arrives first."""
+    challenge = asyncio.Event()
+
+    async def inspect_response(response):
+        parsed = urlparse(response.url)
+        if (
+            response.status == 403
+            and is_comix_url(response.url)
+            and parsed.path.startswith("/api/")
+        ):
+            try:
+                payload = await response.json()
+            except (PlaywrightError, ValueError):
+                return
+            if isinstance(payload, dict) and payload.get("error") == "captcha_required":
+                challenge.set()
+
+    page.on("response", inspect_response)
+    ready = blocked = None
     try:
-        return await patchright.chromium.launch(headless=True), "chromium"
+        await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        ready = asyncio.create_task(page.wait_for_function(predicate, arg=arg, timeout=timeout))
+        blocked = asyncio.create_task(challenge.wait())
+        await asyncio.wait((ready, blocked), return_when=asyncio.FIRST_COMPLETED)
+        if challenge.is_set():
+            raise _ComixChallenge("Comix requires human verification for its chapter API.")
+        await ready
+    finally:
+        page.remove_listener("response", inspect_response)
+        for task in (ready, blocked):
+            if task is not None and not task.done():
+                task.cancel()
+        await asyncio.gather(
+            *(task for task in (ready, blocked) if task is not None), return_exceptions=True
+        )
+
+
+async def _verify_browser(page, return_url: str) -> None:
+    """Let the user complete Comix's check in the same browser profile."""
+    target = urlparse(return_url)
+    relative = urlunparse(target._replace(scheme="", netloc="", fragment=""))
+    challenge_url = BASE_URL + "/@waf/challenge?" + urlencode({"return": relative})
+    console.print(
+        "[yellow]Comix requires human verification. Complete the check in the opened "
+        "Chromium window; downloading will resume automatically.[/]"
+    )
+    await page.goto(challenge_url, wait_until="domcontentloaded", timeout=45000)
+    try:
+        await page.wait_for_url(
+            lambda url: is_comix_url(str(url)) and not urlparse(str(url)).path.startswith("/@waf/"),
+            timeout=240000,
+        )
     except PlaywrightError as exc:
-        raise RuntimeError(f"Could not launch Patchright Chromium: {exc}") from exc
+        raise RuntimeError(
+            "Comix verification was not completed. Rerun the download and complete "
+            "the check in the Chromium window."
+        ) from exc
 
 
 async def _fetch_chapter_links(
@@ -85,15 +145,13 @@ async def _fetch_chapter_links(
             return []
         for attempt in range(max_retries):
             try:
-                await page.goto(
-                    f"{base}?page={page_number}", wait_until="domcontentloaded", timeout=45000
-                )
                 # Missing anchors are a loading state, never a fresh page.
-                await page.wait_for_function(
+                await _navigate(
+                    page,
+                    f"{base}?page={page_number}",
                     "previous => { const a = document.querySelector('.mchap-row__primary'); "
                     "return a && a.getAttribute('href') !== previous; }",
                     arg=previous_first_href,
-                    timeout=30000,
                 )
                 break
             except PlaywrightError as exc:
@@ -161,9 +219,37 @@ def _page_url(url: str, chapter: str, number: int) -> str:
 
 
 async def _fetch_chapter_images(page, chapter_url: str) -> list[str]:
-    await page.goto(chapter_url, wait_until="domcontentloaded", timeout=60000)
+    # Browser-rendered images can be forbidden to a second HTTP client. Capture
+    # their original responses while clearance is valid, spooling bytes to disk.
+    captures = []
+
+    async def capture(response):
+        if response.request.resource_type != "image" or response.status != 200:
+            return
+        if not response.headers.get("content-type", "").startswith("image/"):
+            return
+        try:
+            content = await response.body()
+        except PlaywrightError:
+            return
+        if content:
+            await cache_image(response.url, content)
+
+    def on_response(response):
+        captures.append(asyncio.create_task(capture(response)))
+
+    page.on("response", on_response)
     try:
-        await page.locator(".rpage-page").first.wait_for(timeout=30000)
+        return await _read_chapter_images(page, chapter_url)
+    finally:
+        page.remove_listener("response", on_response)
+        if captures:
+            await asyncio.gather(*captures)
+
+
+async def _read_chapter_images(page, chapter_url: str) -> list[str]:
+    try:
+        await _navigate(page, chapter_url, "() => !!document.querySelector('.rpage-page')")
     except PlaywrightError as exc:
         raise RuntimeError(f"Comix reader did not render chapter pages: {chapter_url}") from exc
 
@@ -220,72 +306,38 @@ async def fetch_comix_images(
             Panel.fit(f"[bold magenta]Comix[/]\n[yellow]{url}[/]", border_style="magenta")
         )
 
+    # Store verification cookies outside the checkout. A fresh, ephemeral browser
+    # loses Comix's WAF clearance and is challenged again on every invocation.
+    clear_cached_images()
+    profile = Path(get_config_path()).parent / "comix-browser"
     async with async_playwright() as playwright:
-        browser, browser_name = await _launch_browser(playwright)
-        try:
-            context = await browser.new_context(extra_http_headers={"Referer": BASE_URL + "/"})
-            page = await context.new_page()
-            # Reader preferences are origin scoped; set eager preload before
-            # opening any chapter so the SPA uses it during initial render.
-            await page.goto(BASE_URL + "/", wait_until="domcontentloaded", timeout=30000)
-            await page.evaluate("""() => {
-                try {
-                    const key = 'reader.default';
-                    const prefs = JSON.parse(localStorage.getItem(key) || '{}');
-                    prefs.preload = 'all';
-                    localStorage.setItem(key, JSON.stringify(prefs));
-                } catch (_) {}
-            }""")
-            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        for headless in (True, False):
             try:
-                title_node = page.locator("h1").first
-                title = (await title_node.text_content(timeout=10000) or "").strip()
-            except PlaywrightError:
-                title = ""
-            if not title:
-                title = (
-                    urlparse(url)
-                    .path.rstrip("/")
-                    .rsplit("/", 1)[-1]
-                    .split("-", 1)[-1]
-                    .replace("-", " ")
-                    .title()
+                context = await playwright.chromium.launch_persistent_context(
+                    str(profile), headless=headless
                 )
-
-            if _is_chapter_url(url):
-                chapters = [(url, title)]
-            else:
-                chapters = await _fetch_chapter_links(page, url, max_retries=max_retries)
-                if not chapters:
+            except PlaywrightError as exc:
+                raise RuntimeError(
+                    "Could not open Comix Chromium. Close other Comix download windows "
+                    f"using this browser profile and retry: {exc}"
+                ) from exc
+            try:
+                page = await context.new_page()
+                if not headless:
+                    await _verify_browser(page, url)
+                pages, title = await _extract_pages(
+                    page, url, start_chapter=start_chapter, max_retries=max_retries
+                )
+                break
+            except _ComixChallenge as exc:
+                if not headless:
                     raise RuntimeError(
-                        "No Comix chapters found. The page may be blocked or its chapter list changed."
-                    )
-            if not CLEAN_OUTPUT:
-                console.print(
-                    f"[green]Comix: found {len(chapters)} chapter(s) using {browser_name}.[/]"
-                )
-
-            async def read_images(chapter_url: str) -> list[str]:
-                # Share one browser page sequentially; the SPA reader is resource heavy.
-                return await _fetch_chapter_images(page, chapter_url)
-
-            if _is_chapter_url(url):
-                image_urls = await _fetch_chapter_images(page, url)
-                if not image_urls:
-                    raise RuntimeError(f"No Comix reader images found at {url}")
-                folder = _chapter_folder(title, url, 1)
-                pages = [(image, folder) for image in image_urls]
-            else:
-                pages = await collect_chapters(
-                    chapters,
-                    workers=1,  # A browser page is used serially for stable SPA rendering.
-                    read_images=read_images,
-                    folder_name=_chapter_folder,
-                    stopped=lambda: stop_signal,
-                    start_chapter=start_chapter,
-                )
-        finally:
-            await browser.close()
+                        "Comix still requires verification after the check. Rerun the download."
+                    ) from exc
+            except PlaywrightError as exc:
+                raise RuntimeError(f"Comix browser failed: {exc}") from exc
+            finally:
+                await context.close()
 
     if not CLEAN_OUTPUT:
         table = Table(title="Comix extraction summary")
@@ -295,4 +347,66 @@ async def fetch_comix_images(
         table.add_row("Chapters", str(len({folder for _, folder in pages})))
         table.add_row("Images", str(len(pages)))
         console.print(Panel(Align.center(table), border_style="magenta"))
+    return pages, title
+
+
+async def _extract_pages(page, url: str, *, start_chapter: int, max_retries: int):
+    """Extract with the browser session that owns the current WAF clearance."""
+    # Reader preferences are origin scoped; set eager preload before
+    # opening any chapter so the SPA uses it during initial render.
+    await page.goto(BASE_URL + "/", wait_until="domcontentloaded", timeout=30000)
+    await page.evaluate("""() => {
+        try {
+            const key = 'reader.default';
+            const prefs = JSON.parse(localStorage.getItem(key) || '{}');
+            prefs.preload = 'all';
+            localStorage.setItem(key, JSON.stringify(prefs));
+        } catch (_) {}
+    }""")
+    await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+    try:
+        title_node = page.locator("h1").first
+        title = (await title_node.text_content(timeout=10000) or "").strip()
+    except PlaywrightError:
+        title = ""
+    if not title:
+        title = (
+            urlparse(url)
+            .path.rstrip("/")
+            .rsplit("/", 1)[-1]
+            .split("-", 1)[-1]
+            .replace("-", " ")
+            .title()
+        )
+
+    if _is_chapter_url(url):
+        chapters = [(url, title)]
+    else:
+        chapters = await _fetch_chapter_links(page, url, max_retries=max_retries)
+        if not chapters:
+            raise RuntimeError(
+                "No Comix chapters found. The page may be blocked or its chapter list changed."
+            )
+    if not CLEAN_OUTPUT:
+        console.print(f"[green]Comix: found {len(chapters)} chapter(s) using Chromium.[/]")
+
+    async def read_images(chapter_url: str) -> list[str]:
+        # Share one browser page sequentially; the SPA reader is resource heavy.
+        return await _fetch_chapter_images(page, chapter_url)
+
+    if _is_chapter_url(url):
+        image_urls = await _fetch_chapter_images(page, url)
+        if not image_urls:
+            raise RuntimeError(f"No Comix reader images found at {url}")
+        folder = _chapter_folder(title, url, 1)
+        pages = [(image, folder) for image in image_urls]
+    else:
+        pages = await collect_chapters(
+            chapters,
+            workers=1,  # A browser page is used serially for stable SPA rendering.
+            read_images=read_images,
+            folder_name=_chapter_folder,
+            stopped=lambda: stop_signal,
+            start_chapter=start_chapter,
+        )
     return pages, title

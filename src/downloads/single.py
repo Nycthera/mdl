@@ -9,6 +9,7 @@ import aiohttp
 
 from src.network.client import HEAD_TIMEOUT, get_default_timeout
 from src.network.downloads import _write_file_sync
+from src.network.image_cache import read_cached_image
 from src.network.retry import classify_failure, compute_backoff, get_host_cap
 from src.network.urls import redirect_target, validate_http_url
 from src.utils import Colors, image_filename
@@ -74,6 +75,15 @@ async def download_image(
             os.remove(pending_path)
         except OSError:
             pass
+
+    cached = await asyncio.to_thread(read_cached_image, url)
+    if cached is not None:
+        try:
+            await asyncio.to_thread(_write_file_sync, pending_path, cached)
+            await asyncio.to_thread(os.replace, pending_path, filepath)
+            return f"{Colors.GREEN}Saved as {filepath}{Colors.RESET}"
+        except OSError as exc:
+            return f"{Colors.RED}Failed to save {filename}: {exc}{Colors.RESET}"
 
     host_cap = get_host_cap()
     headers = {"Referer": referer} if referer else None

@@ -298,6 +298,20 @@ Pages use `chapter_87.5/87.5-001.webp` style names, with three digit page number
 and an image extension. Successful CBZ creation removes these chapter folders.
 Use `--start-chapter 0` with a series URL to include the earliest available chapters.
 
+If Comix requires human verification, MDL opens a Chromium window. Complete the
+check there and the download resumes automatically. Verification cookies are kept
+in `~/.config/manga_downloader/comix-browser/`. Run one Comix download at a time
+because the browser profile cannot be shared by simultaneous processes. A graphical
+desktop is required when the site asks for verification.
+
+Reader image responses are captured while Chromium loads them and stored
+temporarily on disk. The downloader uses those bytes because a second HTTP fetch
+may be rejected by Comix. The temporary image cache is cleared after downloading.
+
+After updating scraper code, rebuild a local single-file copy before running it:
+`uv run python scripts/bundle.py` (writes `mdl_single.py`). You can also run
+`uv run python main.py` directly from the checkout.
+
 Books made by the initial Comix implementation may contain only the newest list
 page, with extensionless CDN tokens as filenames. Move that output folder aside
 before rebuilding from chapter 0, so the old token entries are not merged into the
