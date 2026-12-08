@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 from rich.console import Console
 
 from src.config import get_config_path
+from src.utils import hash_generator as hash_generator
 
 
 def _resolve_db_path(db_path: str) -> str:
