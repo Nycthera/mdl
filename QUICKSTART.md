@@ -6,7 +6,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then run:
 git clone https://github.com/Nycthera/mdl.git
 cd mdl
 uv sync --locked
-uv run playwright install chromium
+uv run patchright install chromium
 uv run python main.py -M "one-piece"
 ```
 

@@ -1,4 +1,4 @@
-"""Webtoons.com scraper using Playwright for browser automation.
+"""Webtoons.com scraper using Patchright Chromium browser automation.
 
 Follows the existing mdl scraper convention (same as weebcentral.py):
   * Module-level `set_clean_output()` / `set_stop_signal()` for global state.
@@ -23,8 +23,7 @@ import asyncio
 import re
 from urllib.parse import urljoin, urlparse
 
-from playwright.async_api import async_playwright
-from playwright_stealth import Stealth
+from patchright.async_api import async_playwright
 from rich.align import Align
 from rich.console import Console
 from rich.panel import Panel
@@ -103,23 +102,16 @@ def _episode_folder_name(viewer_url: str, episode_idx: int) -> str:
 
 
 async def _launch_browser(p):
-    """Try webkit -> firefox -> chromium (same fallback order as weebcentral)."""
-    for name, engine in [
-        ("webkit", p.webkit),
-        ("firefox", p.firefox),
-        ("chromium", p.chromium),
-    ]:
-        try:
-            if not CLEAN_OUTPUT:
-                console.print(f"[cyan]Trying {name} browser...[/]")
-            browser = await engine.launch(headless=True, args=[])
-            if not CLEAN_OUTPUT:
-                console.print(f"[green]Using {name} browser[/]")
-            return browser
-        except Exception as e:
-            if not CLEAN_OUTPUT:
-                console.print(f"[yellow]{name} failed: {e}[/]")
-    return None
+    """Launch the Chromium engine supported by Patchright."""
+    try:
+        browser = await p.chromium.launch(headless=True, args=[])
+    except Exception as exc:
+        if not CLEAN_OUTPUT:
+            console.print(f"[yellow]Patchright Chromium failed: {exc}[/]")
+        return None
+    if not CLEAN_OUTPUT:
+        console.print("[green]Using Patchright Chromium[/]")
+    return browser
 
 
 async def _fetch_episode_image_urls(
@@ -290,10 +282,10 @@ async def fetch_webtoons_images(
     title = _extract_title_from_url(url)
     urls_to_download: list[tuple[str, str]] = []
 
-    async with Stealth().use_async(async_playwright()) as p:
+    async with async_playwright() as p:
         browser = await _launch_browser(p)
         if not browser:
-            raise RuntimeError("Failed to launch any Playwright browser")
+            raise RuntimeError("Failed to launch Patchright Chromium")
 
         try:
             page = await browser.new_page()
@@ -353,7 +345,7 @@ async def fetch_webtoons_images(
         table.add_row("Images Found", f"[green]{len(urls_to_download)}[/]")
         table.add_row(
             "Status",
-            "[bold green]Success[/]" if urls_to_download else "[bold red]No images found[/]",
+            ("[bold green]Success[/]" if urls_to_download else "[bold red]No images found[/]"),
         )
         console.print()
         console.print(

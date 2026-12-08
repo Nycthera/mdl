@@ -44,3 +44,6 @@ test.py
 
 
 # Keep uv.lock tracked: CI and release installation use --locked.
+
+# manga build files
+**/mdl_single.py

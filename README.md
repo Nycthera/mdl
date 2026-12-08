@@ -24,7 +24,10 @@
 
 - **🔗 Multi-Source Support**
   - MangaDex official API (primary, most reliable)
-  - WeebCentral browser automation fallback
+  - WeebCentral browser automation
+  - Comix.to chapter and reader pages
+  - Webtoons episode/series URLs
+  - MangaPill and Manganato-family chapter/series URLs
   - Direct image hosting support (LaStation, Lowee, Planeptune)
 - **⚡ Performance**
   - Async/await concurrency with configurable workers (1-50)
@@ -33,7 +36,7 @@
   - MangaDex chapter-manifest prefetching
   - Pages/second performance metrics
 - **📦 Output Formats**
-  - CBZ (Comic Book Archive) generation
+  - One combined CBZ book per series with `ComicInfo.xml` metadata (separate chapter files optional)
   - Organized folder structure per chapter
   - Clean JSON configuration management
 - **🛡️ Reliability**
@@ -43,6 +46,7 @@
   - Cross-platform compatibility (Windows, macOS, Linux)
   - Source-aware SQLite tracking with page-level download history
   - Missing/corrupt image verification and URL-backed repair
+  - Library listing, saved status, and updates for a selected title or source
 - **👁️ User Experience**
   - Real-time progress bars with ETA
   - Rich terminal UI with color output
@@ -66,17 +70,17 @@ Clone and synchronize the locked environment:
 git clone https://github.com/Nycthera/mdl.git
 cd mdl
 uv sync --locked
-uv run playwright install chromium
+uv run patchright install chromium
 uv run python main.py --help
 ```
 
 uv creates and manages `.venv` from `pyproject.toml` and `uv.lock`. Chromium is
-only needed for browser-based sources.
+only needed for browser-based sources (WeebCentral, Webtoons, and Comix.to).
 
 To install a standalone `mdl` command on macOS/Linux:
 
 ```bash
-uv run python install_single.py --playwright
+uv run python install_single.py --patchright
 mdl --help
 ```
 
@@ -134,6 +138,16 @@ uv run python main.py -M "naruto" --workers 20 --max-pages 150
 # Download with CBZ archive creation
 uv run python main.py -M "attack-on-titan" --cbz
 
+# Optionally create separate chapter archives instead of the default combined book
+uv run python main.py -M "attack-on-titan" --cbz-layout chapter
+
+# Set language and reading direction in CBZ metadata
+uv run python main.py -M "some-title" --metadata-language en --reading-direction rtl
+
+# Export as an EPUB or PDF instead of CBZ
+uv run python main.py -M "attack-on-titan" --output-format epub
+uv run python main.py -M "attack-on-titan" --output-format pdf
+
 # Optimize each completed page while the next pages download, then create a CBZ
 uv run python main.py -M "attack-on-titan" --optimize-images
 
@@ -171,6 +185,16 @@ uv sync --locked
 # Check all manga tracked in SQLite and download new chapters
 uv run python main.py --auto-update-db
 
+# List saved titles and inspect one title's status (no source requests)
+uv run python main.py library list
+uv run python main.py library status "One Piece"
+
+# Update one title using its saved source and output folder
+uv run python main.py library update "One Piece" --workers 10
+
+# Use the ID shown by library list when a title has multiple sources
+uv run python main.py library update id:3
+
 # DB auto-update with developer debug logs
 uv run python main.py --auto-update-db --dev
 
@@ -201,10 +225,41 @@ Detailed guide: [DB_AUTO_UPDATE.md](DB_AUTO_UPDATE.md)
 
 ### Archive safety
 
-CBZ updates preserve chapters already in the existing archive and replace the archive
-only after the new file is written and checked. Archived image folders are then deleted.
+CBZ output defaults to one combined book, for example `One Piece/One Piece.cbz`,
+with all chapters in reading order. Use `--cbz-layout chapter` for separate files
+such as `One Piece/chapter_0001.cbz`, or `--cbz-layout series` to explicitly select
+the combined book. Set `"cbz_layout": "series"` or `"cbz_layout": "chapter"` in
+the config to save a preference; an explicit CLI option takes precedence.
+
+Both layouts include `ComicInfo.xml` with the series title, page count, source URL,
+language where known, and reading direction. Separate chapter files also include
+the chapter title/number where known. MangaDex supplies chapter titles and language;
+Webtoons supplies language from its URL. Use `--metadata-language CODE` to supply or
+override the metadata language. `--reading-direction auto` (the default) uses left
+to right for Webtoons and right to left for manga; `ltr` and `rtl` override it.
+These fields follow [ComicInfo](https://anansi-project.github.io/docs/comicinfo/documentation)
+and can be imported by [Komga](https://komga.org/docs/guides/scan-analysis-refresh/).
+
+Combined-book mode merges existing MDL chapter CBZs into the book without downloading
+their pages again. Chapter archives are removed only after the book is written and
+checked; their metadata is retained inside the book's chapter folders. Switching to
+chapter mode retains any existing combined book. During CBZ downloads, MDL recognizes
+pages in either layout and reuses them.
+Use `--verify` or `--repair` to check or repair archived pages.
+
+Updates preserve pages already in an archive and replace that archive only after the
+new file is written and checked. Archived image folders and empty chapter folders
+are then deleted. Page discovery does not create empty folders on repeat downloads.
 Folders with pending or excluded files are kept. Incomplete download batches are not
 automatically packaged. Use `--no-cbz` to keep the image folders.
+
+`--output-format` accepts `cbz` (the default), `epub`, or `pdf`. EPUB files contain
+one fixed-layout XHTML page per downloaded image and group pages by chapter folder.
+PDF files contain one image per page in download order. After a successful CBZ, EPUB,
+or PDF export, source image folders are removed only when every file in the folder was
+included; folders containing pending, excluded, or symlinked files are retained. Use
+`--no-cbz` to keep image folders without creating an output file. The `output_format`
+configuration setting accepts the same three values.
 
 `--optimize-images` uses `balanced` by default. Choose `lossless` to recompress PNGs
 without changing their pixels, `balanced` for moderate JPEG/WebP quality and PNG
@@ -213,6 +268,54 @@ The CLI keeps each page's original image format and filename, and replaces a pag
 when the result is smaller. JPEGs remain unchanged in lossless mode. Optimization runs
 in parallel with downloads; CBZ creation starts after both have finished. Pillow is
 installed with the project dependencies.
+
+### MangaPill and Manganato
+
+Pass a chapter or series URL using `-M`. Series downloads discover chapter links and
+fetch chapter image lists with bounded concurrency. `--start-chapter` can skip earlier
+chapters in these series; chapter URLs download the requested chapter. The original
+URL, output folder, and page history are saved for library updates and repair.
+
+```bash
+uv run python main.py -M "https://mangapill.com/manga/<id>/<slug>"
+uv run python main.py -M "https://www.natomanga.com/manga/<slug>" --start-chapter 10
+```
+
+Manganato-family host names, including legacy redirect domains, are listed in
+`src/scrapers/manganato.py`. Availability and HTML templates vary by domain. A blocked
+request or failed chapter discovery is reported as an error; incomplete discovery
+does not advance download progress. Use a series URL when you want subsequent
+library updates to discover newly published chapters.
+
+### Comix.to
+
+Pass a series or chapter URL with `-M`. Series discovery reads every pagination
+page and checks the site's total before downloading. A stalled or incomplete list
+raises an error. When several groups publish the same chapter, MDL keeps the first
+listed release instead of mixing their pages in one folder.
+
+Pages use `chapter_87.5/87.5-001.webp` style names, with three digit page numbers
+and an image extension. Successful CBZ creation removes these chapter folders.
+Use `--start-chapter 0` with a series URL to include the earliest available chapters.
+
+If Comix requires human verification, MDL opens a Chromium window. Complete the
+check there and the download resumes automatically. Verification cookies are kept
+in `~/.config/manga_downloader/comix-browser/`. Run one Comix download at a time
+because the browser profile cannot be shared by simultaneous processes. A graphical
+desktop is required when the site asks for verification.
+
+Reader image responses are captured while Chromium loads them and stored
+temporarily on disk. The downloader uses those bytes because a second HTTP fetch
+may be rejected by Comix. The temporary image cache is cleared after downloading.
+
+After updating scraper code, rebuild a local single-file copy before running it:
+`uv run python scripts/bundle.py` (writes `mdl_single.py`). You can also run
+`uv run python main.py` directly from the checkout.
+
+Books made by the initial Comix implementation may contain only the newest list
+page, with extensionless CDN tokens as filenames. Move that output folder aside
+before rebuilding from chapter 0, so the old token entries are not merged into the
+new book. Keep the old book until you have checked the replacement.
 
 ### Configuration
 
@@ -228,6 +331,9 @@ Example config:
   "max_pages": 50,
   "workers": 10,
   "cbz": true,
+  "output_format": "cbz",
+  "cbz_layout": "series",
+  "reading_direction": "auto",
   "clean_output": false,
   "md_language": "en",
   "credits_shown": true
@@ -278,6 +384,7 @@ src/
 | MangaDex API | 1        | Fast  | Very High   | Official, rate-limited |
 | LaStation    | 2        | Fast  | High        | Direct hosting         |
 | WeebCentral  | 3        | Slow  | Medium      | Browser automation     |
+| Comix.to     | 4        | Slow  | Medium      | Browser automation     |
 
 ## 📦 Dependencies
 
@@ -286,7 +393,7 @@ Runtime dependencies are declared in `pyproject.toml` and resolved exactly in
 
 - **aiohttp** (3.8+) - Async HTTP client
 - **rich** (13.5+) - Terminal UI & formatting
-- **playwright** (1.40+) - Browser automation
+- **patchright** - Chromium browser automation for browser-based sources
 - **pytest** - Testing framework (development group)
 
 ## 🧪 Testing
@@ -357,11 +464,11 @@ chmod +x install.sh
 ./install.sh
 ```
 
-### "Playwright failed"
+### "Patchright failed"
 
 ```bash
-# Reinstall Playwright
-uv run playwright install chromium
+# Reinstall Patchright Chromium
+uv run patchright install chromium
 ```
 
 ### "Rate limited by MangaDex"
@@ -451,7 +558,8 @@ See [LICENSE](LICENSE) for full text.
 ## 🔗 Resources
 
 - **MangaDex API**: [https://api.mangadex.org/docs](https://api.mangadex.org/docs)
-- **Playwright Docs**: [https://playwright.dev](https://playwright.dev)
+- **Patchright**: [https://pypi.org/project/patchright/](https://pypi.org/project/patchright/)
+- **Playwright API reference**: [https://playwright.dev/python/](https://playwright.dev/python/)
 - **aiohttp Guide**: [https://docs.aiohttp.org](https://docs.aiohttp.org)
 - **Rich Docs**: [https://rich.readthedocs.io](https://rich.readthedocs.io)
 

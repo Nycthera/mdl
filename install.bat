@@ -12,9 +12,9 @@ uv sync --locked --project "%~dp0"
 if errorlevel 1 exit /b 1
 
 set "INSTALL_BROWSER=Y"
-set /p INSTALL_BROWSER=Install the Playwright Chromium browser? [Y/n]:
+set /p INSTALL_BROWSER=Install the Patchright Chromium browser? [Y/n]:
 if /I not "%INSTALL_BROWSER%"=="N" if /I not "%INSTALL_BROWSER%"=="NO" (
-    uv run --project "%~dp0" playwright install chromium
+    uv run --project "%~dp0" patchright install chromium
     if errorlevel 1 exit /b 1
 )
 

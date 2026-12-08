@@ -10,7 +10,7 @@ Python 3.13 or newer. uv installs the correct dependencies into a project-local
 git clone https://github.com/Nycthera/mdl.git
 cd mdl
 uv sync --locked
-uv run playwright install chromium
+uv run patchright install chromium
 uv run python main.py --help
 ```
 
@@ -55,11 +55,11 @@ uv run python install_single.py
 ```
 
 This installs `mdl.py` and an `mdl` symlink under `~/.local/bin` by default.
-Use `--playwright` to install Chromium, `--bin-dir` or `--venv-dir` to choose
+Use `--patchright` to install Chromium, `--bin-dir` or `--venv-dir` to choose
 other locations, and `--build-only` to create `dist/mdl.py` without installing.
 
 ```bash
-uv run python install_single.py --playwright
+uv run python install_single.py --patchright
 uv run python install_single.py --build-only
 ```
 
@@ -98,11 +98,11 @@ uv sync --locked --check
 If Chromium is missing or outdated, reinstall it with:
 
 ```bash
-uv run playwright install chromium
+uv run patchright install chromium
 ```
 
-On Linux, Playwright may also require system packages:
+On Linux, Chromium may also require system packages:
 
 ```bash
-uv run playwright install-deps chromium
+uv run patchright install-deps chromium
 ```

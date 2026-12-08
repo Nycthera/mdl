@@ -47,10 +47,16 @@ def credits(show: bool = False) -> list[dict[str, str]]:
             "category": "API",
         },
         {
-            "name": "Playwright",
-            "url": "https://playwright.dev/",
-            "description": "Browser automation used to capture dynamic image URLs.",
+            "name": "Patchright",
+            "url": "https://pypi.org/project/patchright/",
+            "description": "Chromium browser automation used by browser-based sources.",
             "category": "Library",
+        },
+        {
+            "name": "Nycthera",
+            "url": "https://github.com/Nycthera/mdl",
+            "description": "Creator of MDL, the Manga Downloader and Library. (aka me)",
+            "category": "Person",
         },
     ]
 
@@ -69,6 +75,7 @@ def credits(show: bool = False) -> list[dict[str, str]]:
                     item["url"],
                 )
             console.print(Panel.fit(table, border_style="cyan"))
+            console.print("[green]Thank you to all contributors and supporters![/]")
         else:
             # Fallback plain-text credits when Rich is unavailable.
             console.print("Credits:")
@@ -76,6 +83,7 @@ def credits(show: bool = False) -> list[dict[str, str]]:
                 console.print(
                     f"- {item['name']} ({item['category']}): {item['description']} [{item['url']}]"
                 )
+            console.print("[green]Thank you to all contributors and supporters![/]")
 
     return entries
 

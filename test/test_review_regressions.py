@@ -12,6 +12,45 @@ from src.scrapers import _collect_chapter_urls_for_download, mangadex
 from src.utils import sanitize_folder_name
 
 
+@pytest.mark.asyncio
+async def test_unsafe_image_url_does_not_complete_chapter(tmp_path):
+    folder = tmp_path / "chapter_1"
+    result = await downloader.download_all_pages(
+        [("http://127.0.0.1/private.jpg", str(folder))],
+        track_to_db=False,
+        track_history=False,
+    )
+    assert result.successful_pages == 0
+    assert result.total_pages == 1
+    assert result.completed_folders == []
+    assert not result.complete
+
+
+@pytest.mark.asyncio
+async def test_private_dns_answer_cannot_complete_image_download(tmp_path, monkeypatch):
+    resolved = []
+
+    class Resolver:
+        async def resolve(self, host, port, family):
+            resolved.append(host)
+            return [{"host": "127.0.0.1"}]
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(http.aiohttp, "DefaultResolver", Resolver)
+    result = await downloader.download_all_pages(
+        [("http://images.example.test/page.jpg", str(tmp_path / "chapter_1"))],
+        max_retries=1,
+        track_to_db=False,
+        track_history=False,
+    )
+    assert resolved == ["images.example.test"]
+    assert result.successful_pages == 0
+    assert not result.complete
+    assert not (tmp_path / "chapter_1" / "page.jpg").exists()
+
+
 def test_archive_update_preserves_previous_chapters(tmp_path):
     root = tmp_path / "Title"
     chapter = root / "chapter_0001"
@@ -70,7 +109,7 @@ def test_archive_keeps_folder_with_unarchived_files(tmp_path):
 
     assert chapter.exists()
     with zipfile.ZipFile(archive) as stream:
-        assert stream.namelist() == ["chapter_0001/001.png"]
+        assert stream.namelist() == ["chapter_0001/001.png", "ComicInfo.xml"]
 
 
 @pytest.mark.parametrize("name", ["..", ".", "///", "\x00", "CON"])
@@ -185,7 +224,11 @@ async def test_auto_update_checks_even_when_cached_numbers_match(monkeypatch):
         main,
         "get_tracked_manga",
         lambda: [
-            {"manga_name": "Title", "latest_chapter_local": 10, "latest_chapter_from_mangadex": 10}
+            {
+                "manga_name": "Title",
+                "latest_chapter_local": 10,
+                "latest_chapter_from_mangadex": 10,
+            }
         ],
     )
     gather = AsyncMock(return_value=[])
@@ -211,7 +254,12 @@ async def test_auto_update_downloads_generic_chapters_with_generic_source(monkey
             }
         ],
     )
-    pages = [("https://example.test/page.jpg", "Manga/Aishiteru Game wo Owarasetai/chapter_0067")]
+    pages = [
+        (
+            "https://example.test/page.jpg",
+            "Manga/Aishiteru Game wo Owarasetai/chapter_0067",
+        )
+    ]
     monkeypatch.setattr(main, "gather_all_urls", AsyncMock(return_value=pages))
     download = AsyncMock(return_value=MagicMock(complete=True))
     monkeypatch.setattr(main, "download_all_pages", download)
@@ -266,6 +314,10 @@ async def test_auto_update_routes_mangadex_from_saved_source(monkeypatch):
         max_retries=3,
         start_chapter=7,
         optimize_mode="off",
+        output_path="Title",
+        cbz_layout="series",
+        reading_direction="auto",
+        metadata_language=None,
     )
     gather.assert_not_awaited()
 
@@ -366,7 +418,7 @@ def test_archive_excludes_pending_and_other_archives(tmp_path):
     (root / ".pending_002.png").write_bytes(b"partial")
     (root / "other.cbz").write_bytes(b"archive")
     with zipfile.ZipFile(cbz.create_cbz_for_all(str(root))) as stream:
-        assert stream.namelist() == ["001.png"]
+        assert stream.namelist() == ["001.png", "ComicInfo.xml"]
     assert (root / ".pending_002.png").exists()
 
 

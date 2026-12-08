@@ -43,7 +43,10 @@ def optimize_image(path: str, mode: str) -> bool:
                 image = opened.copy()
                 if image.mode not in {"RGB", "L"}:
                     image = image.convert("RGB")
-                options = {"quality": 78 if mode == "balanced" else 58, "optimize": True}
+                options = {
+                    "quality": 78 if mode == "balanced" else 58,
+                    "optimize": True,
+                }
                 format_name = "JPEG"
             elif suffix == ".png":
                 image = opened.copy()
