@@ -145,6 +145,7 @@ async def download_all_pages(
             # Network slots are released before encoding; the next pages can
             # download while a bounded number of completed pages are optimized.
             if optimize_page is not None and "saved as" in result.lower():
+
                 async def optimize_saved_page(path: str) -> None:
                     async with optimize_sem:
                         await asyncio.to_thread(optimize_page, path, optimize_mode)

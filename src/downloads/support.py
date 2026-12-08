@@ -128,9 +128,7 @@ async def _persist_run_history(
     interrupted: bool,
 ) -> None:
     """Persist collected page outcomes and close a durable run."""
-    successful_pages = sum(
-        not _download_failed(value) for value in page_results.values()
-    )
+    successful_pages = sum(not _download_failed(value) for value in page_results.values())
     history_rows = [
         (
             url,

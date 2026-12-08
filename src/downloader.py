@@ -1,15 +1,15 @@
 """Compatibility facade for the focused ``src.downloads`` package."""
 # ruff: noqa: F401
 
-from src.downloads import batch as _batch
-from src.downloads import single as _single
-from src.downloads import support as _support
 from src.database.history import (
     begin_download_run,
     finish_download_run,
     record_page_results,
 )
 from src.database.library import record_download_from_folders
+from src.downloads import batch as _batch
+from src.downloads import single as _single
+from src.downloads import support as _support
 from src.downloads.batch import (
     AdaptiveHostLimiter,
     DownloadResult,

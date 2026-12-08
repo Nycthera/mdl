@@ -85,6 +85,16 @@ from src.http import set_default_timeout
 from src.library import print_library, print_library_status
 from src.network.image_cache import clear_cached_images
 from src.output_formats import create_output_for_all
+from src.scrapers.comix import (
+    fetch_comix_images,
+    is_comix_url,
+)
+from src.scrapers.comix import (
+    set_clean_output as set_comix_clean_output,
+)
+from src.scrapers.comix import (
+    set_stop_signal as set_comix_stop_signal,
+)
 from src.scrapers.generic import (
     gather_all_urls,
 )
@@ -117,14 +127,6 @@ from src.scrapers.mangapill import (
     fetch_mangapill_images,
     is_mangapill_url,
 )
-from src.scrapers.comix import (
-    fetch_comix_images,
-    is_comix_url,
-)
-from src.scrapers.comix import (
-    set_clean_output as set_comix_clean_output,
-    set_stop_signal as set_comix_stop_signal,
-)
 from src.scrapers.mangapill import (
     set_clean_output as set_mangapill_clean_output,
 )
@@ -155,9 +157,7 @@ from src.verification import repair_library, verify_library
 console = Console()
 
 
-def _create_selected_output(
-    folder_path: str, output_format: str, **options
-) -> str | None:
+def _create_selected_output(folder_path: str, output_format: str, **options) -> str | None:
     """Create an output file while preserving the CBZ test and extension hook."""
     if output_format == "cbz" and options.get("cbz_layout", "series") == "series":
         return create_cbz_for_all(
@@ -210,9 +210,7 @@ def set_global_dev_mode(value: bool) -> None:
     set_db_dev_mode(value)
 
 
-def print_clean_summary(
-    title: str, chapters: int, pages: int, cbz_path: str | None = None
-) -> None:
+def print_clean_summary(title: str, chapters: int, pages: int, cbz_path: str | None = None) -> None:
     """Print a single boxed summary for clean-output mode."""
     table = Table(show_header=True, header_style="bold cyan")
     table.add_column("Field", style="cyan", no_wrap=True)
@@ -236,9 +234,7 @@ def print_clean_summary(
 def _print_verification(report) -> bool:
     """Print an integrity report."""
     if report.valid:
-        console.print(
-            f"[green]Verified {report.checked} files under '{report.root}'.[/]"
-        )
+        console.print(f"[green]Verified {report.checked} files under '{report.root}'.[/]")
         return True
     console.print(
         f"[yellow]Checked {report.checked} files; found {len(report.issues)} issue(s).[/]"
@@ -355,10 +351,7 @@ async def _download_url_source(
         if "/chapters/" in urlparse(url).path.lower():
             images, title = await fetch_weebcentral_images(url)
             chapter_id = urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
-            pages = [
-                (image, sanitize_folder_name(chapter_id))
-                for image in dict.fromkeys(images)
-            ]
+            pages = [(image, sanitize_folder_name(chapter_id)) for image in dict.fromkeys(images)]
             source_id = source_id or chapter_id
         else:
             # Keep the exact CDN slug, including case and punctuation. Library
@@ -371,9 +364,7 @@ async def _download_url_source(
         referer = url
     elif source == "webtoons":
         pages, title = await fetch_webtoons_images(url)
-        source_id = (
-            source_id or parse_qs(urlparse(url).query).get("title_no", [None])[0]
-        )
+        source_id = source_id or parse_qs(urlparse(url).query).get("title_no", [None])[0]
         referer = WEBTOONS_REFERER
         if not language:
             language = urlparse(url).path.strip("/").split("/")[0] or None
@@ -388,9 +379,7 @@ async def _download_url_source(
         source_id = source_id or urlparse(url).path.rstrip("/").rsplit("/", 1)[-1]
         referer = "https://comix.to/"
     else:
-        fetcher = (
-            fetch_mangapill_images if source == "mangapill" else fetch_manganato_images
-        )
+        fetcher = fetch_mangapill_images if source == "mangapill" else fetch_manganato_images
         pages, title = await fetcher(
             url, workers=workers, start_chapter=start_chapter, max_retries=max_retries
         )
@@ -443,9 +432,7 @@ async def _download_url_source(
             **_cbz_options(source, title, url, language, cbz_layout, reading_direction),
         )
     if CLEAN_OUTPUT:
-        print_clean_summary(
-            title, len(result.completed_folders), result.successful_pages, output
-        )
+        print_clean_summary(title, len(result.completed_folders), result.successful_pages, output)
     return result
 
 
@@ -506,9 +493,7 @@ async def _update_tracked_title(
             source_id=item.get("source_id"),
         )
     if source != "generic":
-        raise ValueError(
-            f"Cannot update {title!r}: missing URL or unsupported source {source!r}."
-        )
+        raise ValueError(f"Cannot update {title!r}: missing URL or unsupported source {source!r}.")
     slug, inferred_name = get_slug_and_pretty(title)
     destination = str(destination or inferred_name)
     urls = await gather_all_urls(
@@ -628,28 +613,20 @@ async def main():
 
     manga_name = args.manga or config.get("manga_name")
     start_chapter = (
-        args.start_chapter
-        if args.start_chapter is not None
-        else config.get("start_chapter", 1)
+        args.start_chapter if args.start_chapter is not None else config.get("start_chapter", 1)
     )
     start_page = args.start_page or config.get("start_page", 1)
     max_pages = args.max_pages or config.get("max_pages", 50)
     workers = args.workers or config.get("workers", 10)
     cbz_flag = args.cbz if args.cbz is not None else config.get("cbz", True)
-    output_format = args.output_format or (
-        config.get("output_format", "cbz") if cbz_flag else None
-    )
+    output_format = args.output_format or (config.get("output_format", "cbz") if cbz_flag else None)
     if args.output_format is None and args.cbz is not None:
         output_format = "cbz" if args.cbz else None
     cbz_layout = args.cbz_layout or config.get("cbz_layout", "series")
-    reading_direction = args.reading_direction or config.get(
-        "reading_direction", "auto"
-    )
+    reading_direction = args.reading_direction or config.get("reading_direction", "auto")
     metadata_language = args.metadata_language or config.get("metadata_language")
     md_lang = args.md_lang or config.get("md_language", "en")
-    update_flag = args.update or (
-        config.get("update", False) if args.command is None else False
-    )
+    update_flag = args.update or (config.get("update", False) if args.command is None else False)
     auto_update_db_flag = args.auto_update_db
     dev_flag = args.dev
     clean_flag = args.clean_output or config.get("clean_output", False)
@@ -705,9 +682,7 @@ async def main():
         return
 
     if args.verify:
-        if not _print_verification(
-            await asyncio.to_thread(verify_library, args.verify)
-        ):
+        if not _print_verification(await asyncio.to_thread(verify_library, args.verify)):
             raise SystemExit(1)
         return
 
@@ -766,7 +741,9 @@ async def main():
                 start_chapter=(
                     start_chapter
                     if source == "weebcentral"
-                    else args.start_chapter if args.start_chapter is not None else 0
+                    else args.start_chapter
+                    if args.start_chapter is not None
+                    else 0
                 ),
                 start_page=start_page,
                 max_pages=max_pages,
@@ -795,9 +772,7 @@ async def main():
 
     if not urls_to_download:
         if not CLEAN_OUTPUT:
-            console.print(
-                f"[yellow]No pages found for '{manga_name}' (slug: {slug}).[/]"
-            )
+            console.print(f"[yellow]No pages found for '{manga_name}' (slug: {slug}).[/]")
         return
 
     download_result = await download_all_pages(

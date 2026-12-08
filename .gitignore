@@ -21,7 +21,8 @@ venv/
 
 # IDE / Editor files
 .idea/
-.vscode/
+.vscode/*
+!.vscode/settings.json
 
 # CBZ / manga output
 *.cbz
